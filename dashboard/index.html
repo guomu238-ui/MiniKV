@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniKV — LSM-Tree Storage Engine Telemetry Dashboard</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="app-shell">
+    <!-- Header / Command Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+            <rect x="3" y="4" width="26" height="6" rx="2" fill="currentColor" opacity="0.95"/>
+            <rect x="3" y="13" width="20" height="6" rx="2" fill="currentColor" opacity="0.72"/>
+            <rect x="3" y="22" width="14" height="6" rx="2" fill="currentColor" opacity="0.48"/>
+            <circle cx="26" cy="25" r="3" fill="var(--accent-emerald)"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>MiniKV</h1>
+            <span class="chip chip-engine" id="engineName">C++20 LSM-Tree</span>
+            <span class="chip chip-source" id="dataSourceBadge">等待数据</span>
+          </div>
+          <p class="brand-subtitle">嵌入式持久化键值存储引擎 · 真实基准压测、布隆过滤加速、空间回收与强杀崩溃恢复评估看板</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="gate-badge" id="gateBadge" data-state="pending">
+          <span class="gate-dot" aria-hidden="true"></span>
+          <span id="gateLabel">WAITING FOR BENCHMARK</span>
+        </div>
+        <button type="button" class="btn-ghost" id="themeToggle" aria-label="切换明暗主题">
+          <span id="themeToggleLabel">浅色模式</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Run Metadata Strip -->
+    <section class="meta-strip" id="metaStrip" aria-label="本次运行元数据">
+      <div class="meta-item"><span class="meta-k">Run ID</span><code class="meta-v" id="metaRunId">--</code></div>
+      <div class="meta-item"><span class="meta-k">运行平台</span><span class="meta-v" id="metaPlatform">--</span></div>
+      <div class="meta-item"><span class="meta-k">测试时间</span><span class="meta-v" id="metaStartedAt">--</span></div>
+      <div class="meta-item"><span class="meta-k">总耗时</span><span class="meta-v" id="metaDuration">--</span></div>
+      <div class="meta-item"><span class="meta-k">MemTable 阈值</span><span class="meta-v" id="metaMemtable">--</span></div>
+      <div class="meta-item"><span class="meta-k">Bloom 精度</span><span class="meta-v" id="metaBloomBits">--</span></div>
+    </section>
+
+    <!-- Empty / Error State Banner (shown only if no real data found) -->
+    <section class="empty-state hidden" id="emptyState" role="status">
+      <div class="empty-card">
+        <h2>尚未检测到真实压测报告</h2>
+        <p id="emptyMessage">本看板严格禁止硬编码假数据。请先运行基准压测程序生成真实报告后刷新页面：</p>
+        <pre class="code-snippet"><code>./build/minikv_bench --output-dir dashboard/data</code></pre>
+      </div>
+    </section>
+
+    <!-- Main Dashboard Content -->
+    <main id="dashboardMain" class="dashboard-main hidden">
+      <!-- Hero KPI Grid -->
+      <section class="kpi-grid" aria-label="核心性能指标总览">
+        <article class="kpi-card" data-accent="cyan">
+          <div class="kpi-head">
+            <span class="kpi-label">顺序写峰值吞吐</span>
+            <span class="kpi-tag">WAL + SkipList</span>
+          </div>
+          <div class="kpi-value" id="kpiSeqWrite">--</div>
+          <div class="kpi-sub" id="kpiSeqWriteSub">P99 延迟 --</div>
+        </article>
+
+        <article class="kpi-card" data-accent="blue">
+          <div class="kpi-head">
+            <span class="kpi-label">随机点查命中吞吐</span>
+            <span class="kpi-tag">Sparse Index</span>
+          </div>
+          <div class="kpi-value" id="kpiRandRead">--</div>
+          <div class="kpi-sub" id="kpiRandReadSub">P99 延迟 --</div>
+        </article>
+
+        <article class="kpi-card" data-accent="emerald">
+          <div class="kpi-head">
+            <span class="kpi-label">Bloom 查空 IO 削减</span>
+            <span class="kpi-tag">10 bits/key</span>
+          </div>
+          <div class="kpi-value" id="kpiBloomReduction">--</div>
+          <div class="kpi-sub" id="kpiBloomSub">吞吐提升 --</div>
+        </article>
+
+        <article class="kpi-card" data-accent="amber">
+          <div class="kpi-head">
+            <span class="kpi-label">Compaction 空间回收</span>
+            <span class="kpi-tag">L0 → L1 Merge</span>
+          </div>
+          <div class="kpi-value" id="kpiCompaction">--</div>
+          <div class="kpi-sub" id="kpiCompactionSub">文件数 --</div>
+        </article>
+      </section>
+
+      <!-- Section 1: Throughput & Microsecond Latency -->
+      <section class="panel-grid-2">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>核心读写吞吐（ops/sec）</h2>
+              <p class="panel-desc">顺序写、随机写、随机命中点查与 100-Key 范围扫描实测吞吐</p>
+            </div>
+            <span class="unit-pill">越高越好 ↑</span>
+          </div>
+          <div class="chart-wrap" id="throughputChartWrap"></div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>微秒级尾延迟分布（Avg / P50 / P95 / P99）</h2>
+              <p class="panel-desc">单次操作耗时分布（单位：μs），真实反映写放大与磁盘读取抖动</p>
+            </div>
+            <div class="segmented" role="group" aria-label="延迟坐标轴切换">
+              <button type="button" class="seg-btn active" data-scale="linear" id="scaleLinearBtn">线性</button>
+              <button type="button" class="seg-btn" data-scale="log" id="scaleLogBtn">对数</button>
+            </div>
+          </div>
+          <div class="chart-wrap" id="latencyChartWrap"></div>
+        </article>
+      </section>
+
+      <!-- Detailed Benchmark Table -->
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>基准压测明细表</h2>
+            <p class="panel-desc">全部数据由 minikv_bench 实时计时并按精确分位数统计输出</p>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" id="benchmarkTable">
+            <thead>
+              <tr>
+                <th>压测场景</th>
+                <th>标识</th>
+                <th class="num">总操作数</th>
+                <th class="num">吞吐 (ops/s)</th>
+                <th class="num">Avg (μs)</th>
+                <th class="num">P50 (μs)</th>
+                <th class="num">P95 (μs)</th>
+                <th class="num">P99 (μs)</th>
+              </tr>
+            </thead>
+            <tbody id="benchmarkTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Section 2: Bloom Filter Comparison Lab -->
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Bloom Filter 查空加速对照实验</h2>
+            <p class="panel-desc" id="bloomSummaryDesc">对同一批位于表键区间内且不存在的 Key 分别执行关闭/开启布隆过滤器查询</p>
+          </div>
+          <span class="highlight-pill" id="bloomSpeedupPill">--× 加速</span>
+        </div>
+
+        <div class="bloom-layout">
+          <div class="bloom-chart-col" id="bloomCompareChart"></div>
+          <div class="bloom-metrics-col">
+            <div class="compare-card compare-off">
+              <div class="compare-title">
+                <span>关闭 Bloom Filter</span>
+                <span class="tag-muted">Baseline</span>
+              </div>
+              <dl class="metric-list">
+                <div><dt>磁盘块读取</dt><dd id="bloomOffReads">--</dd></div>
+                <div><dt>查询吞吐</dt><dd id="bloomOffOps">--</dd></div>
+                <div><dt>平均延迟</dt><dd id="bloomOffAvg">--</dd></div>
+              </dl>
+            </div>
+
+            <div class="compare-card compare-on">
+              <div class="compare-title">
+                <span>开启 Bloom Filter</span>
+                <span class="tag-emerald">Enabled</span>
+              </div>
+              <dl class="metric-list">
+                <div><dt>磁盘块读取</dt><dd id="bloomOnReads">--</dd></div>
+                <div><dt>查询吞吐</dt><dd id="bloomOnOps">--</dd></div>
+                <div><dt>平均延迟</dt><dd id="bloomOnAvg">--</dd></div>
+                <div><dt>实测误判率 (FPR)</dt><dd id="bloomFpr">--</dd></div>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 3: Compaction & Crash Recovery -->
+      <section class="panel-grid-2">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Compaction 空间回收实测</h2>
+              <p class="panel-desc">多轮覆盖写 + 逻辑删除后执行多路归并，清理过期版本与 Tombstone 墓碑</p>
+            </div>
+            <span class="highlight-pill pill-amber" id="compactionPctPill">--% 回收</span>
+          </div>
+
+          <div class="compaction-visual" id="compactionVisual"></div>
+
+          <div class="mini-stat-grid">
+            <div class="mini-stat"><span class="mini-k">累计写入</span><strong id="compKeysWritten">--</strong></div>
+            <div class="mini-stat"><span class="mini-k">最终存活 Key</span><strong id="compLiveKeys">--</strong></div>
+            <div class="mini-stat"><span class="mini-k">逻辑删除 Key</span><strong id="compDeletedKeys">--</strong></div>
+            <div class="mini-stat"><span class="mini-k">SSTable 收缩</span><strong id="compFileDelta">--</strong></div>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>真实强杀崩溃恢复验证（Crash Consistency）</h2>
+              <p class="panel-desc">拉起独立写入子进程后强制终止（SIGKILL / TerminateProcess）并叠加 WAL 残尾损坏</p>
+            </div>
+            <span class="highlight-pill pill-emerald" id="crashSealPill">--</span>
+          </div>
+
+          <div class="crash-hero">
+            <div class="crash-ring" id="crashRingWrap"></div>
+            <div class="crash-checks" id="crashChecklist"></div>
+          </div>
+
+          <div class="crash-footer-note">
+            机制验证：WAL CRC32 顺序追加落盘 + 半写残尾自动截断 + Manifest 原子切换，确保已确认提交数据零丢失。
+          </div>
+        </article>
+      </section>
+
+      <!-- Section 4: History Trend -->
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>历史压测走势（history.json）</h2>
+            <p class="panel-desc">自动记录最近多次真实压测的顺序写、随机点查与空间回收趋势</p>
+          </div>
+          <span class="unit-pill" id="historyCountPill">0 次记录</span>
+        </div>
+        <div class="chart-wrap" id="historyChartWrap"></div>
+        <div class="table-scroll history-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Run ID</th>
+                <th>平台</th>
+                <th>时间</th>
+                <th class="num">顺序写 (ops/s)</th>
+                <th class="num">随机点查 (ops/s)</th>
+                <th class="num">Bloom 加速</th>
+                <th class="num">空间回收</th>
+                <th class="num">零丢数</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>MiniKV — C++20 LSM-Tree Persistent Key-Value Storage Engine</span>
+      <span>Static Zero-CDN Telemetry · Powered by Real Benchmark Artifacts</span>
+    </footer>
+  </div>
+
+  <!-- Floating Tooltip for Interactive SVG Charts -->
+  <div class="svg-tooltip hidden" id="svgTooltip" role="tooltip"></div>
+
+  <!-- Offline fallback bundle (silently skipped if absent on HTTP) -->
+  <script src="./data/bundle.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
